@@ -38,7 +38,10 @@
 #   brief). Using the operated rate uniformly at both levels gives 7 x 12.5 = 87.5 GB/s per
 #   chip locally and 4 x 12.5 = 50 GB/s global bisection bandwidth per TSP. Pipelined network
 #   latency is 722 ns per hop (ISCA 2022).
-# - Not calibrated on hardware: compute efficiencies are uncalibrated defaults (marked assumed).
+# - Not calibrated on hardware. Compute efficiencies are not fitted: all three use the 0.80
+#   single-chip TSP matmul utilization lower bound printed in Abts et al., ISCA 2022, section
+#   5.2 / Fig 13 (confidence: paper). Decode and attention reuse that GEMM bound; see
+#   device.compute.source for the scope and the multi-TSP (Fig 14) context.
 # - See experiments/groq/check.py for an uncalibrated TPOT diagnostic against GroqCloud's
 #   published Llama 3 8B throughput (877 tok/s, Artificial Analysis / Groq blog, April 2024).
 schema: machine-v1
@@ -91,10 +94,10 @@ device:
     peak_flops_per_s:
       int8: 750e12
       fp16: 188e12
-    efficiency: {decode: 0.7, prefill: 0.75, attention: 0.6}
+    efficiency: {decode: 0.8, prefill: 0.8, attention: 0.8}
     source:
-      ref: "Dense peaks at 900 MHz: 750 TOPS INT8 and 188 TFLOPS FP16 per GroqChip1/TSP (GroqCard Accelerator Product Brief, vendor_doc; ALCF Groq AI Testbed docs). Block marked assumed because decode/prefill/attention efficiencies are uncalibrated defaults."
-      confidence: assumed
+      ref: "Dense peaks 750 TOPS INT8 / 188 TFLOPS FP16 per GroqChip1/TSP at 900 MHz (GroqCard Accelerator Product Brief; ALCF Groq AI Testbed docs). Efficiencies: 0.80 = verbatim single-chip TSP matmul utilization lower bound ('at least 80% utilization consistently at different matrix sizes on the TSP', [2304x4096]x[4096xN], N=1376-3500; Abts et al., ISCA 2022, doi:10.1145/3470496.3527405, section 5.2, p. 9, Fig 13). Single-chip scope matches device.compute because inter-TSP communication is modeled separately by topology (for context, the multi-TSP distributed matmul of Fig 14 reads ~0.68-0.70 utilization off the chart at 20-100 TSPs, and its ~11,100 FP16 TFLOPS at 100 TSPs is ~111 TFLOPS/TSP = 0.59 of the 188 TFLOPS brief peak; that figure includes inter-TSP communication). Decode (vector-matrix) and attention run on the same statically scheduled MXM units and reuse this GEMM lower bound; Groq publishes no separate decode/attention utilization. Not calibrated on hardware."
+      confidence: paper
 topology:
   - level: node
     devices: 8
