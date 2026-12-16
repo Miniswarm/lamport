@@ -97,6 +97,13 @@ fn tp_units(a: &Attention, f: &Ffn, out: &mut Vec<TpUnit>) {
             add("linear-attention key heads", key_heads, false, false);
             add("linear-attention value heads", value_heads, false, false);
         }
+        Attention::Mamba2 { heads, groups, .. } => {
+            // vLLM MambaMixer2: num_heads % tp == 0; n_groups % tp == 0 unless n_groups == 1
+            // (then the single group is replicated per shard).
+            add("Mamba-2 heads", heads, false, false);
+            add("Mamba-2 groups", groups, groups == 1, false);
+        }
+        Attention::None => {}
     }
     match *f {
         Ffn::Dense { intermediate, .. } => add("MLP intermediate", intermediate, false, false),
@@ -113,6 +120,7 @@ fn tp_units(a: &Attention, f: &Ffn, out: &mut Vec<TpUnit>) {
                 false,
             );
         }
+        Ffn::None => {}
     }
 }
 
@@ -194,10 +202,14 @@ fn lora_target_names(spec: &ModelSpec, mlp: bool) -> Vec<&'static str> {
                 }
                 add(&["kv_a_proj_with_mqa", "kv_b_proj", "o_proj"]);
             }
-            Attention::GatedDeltaNet { .. } => {}
+            Attention::GatedDeltaNet { .. } | Attention::Mamba2 { .. } | Attention::None => {}
         }
-        if mlp && matches!(g.ffn, Ffn::Dense { .. }) {
-            add(&["gate_proj", "up_proj", "down_proj"]);
+        if mlp && let Ffn::Dense { gated, .. } = g.ffn {
+            if gated {
+                add(&["gate_proj", "up_proj", "down_proj"]);
+            } else {
+                add(&["up_proj", "down_proj"]);
+            }
         }
     }
     out
@@ -243,11 +255,20 @@ fn lora_dims(a: &Attention, ffn: &Ffn, h: u64, mlp: bool) -> LoraDims {
             d.split += nh * u64::from(v_head_dim); // o's input
             d.full += h; // o's output
         }
-        Attention::GatedDeltaNet { .. } => return d,
+        Attention::GatedDeltaNet { .. } | Attention::Mamba2 { .. } => return d,
+        Attention::None => {}
     }
-    if mlp && let Ffn::Dense { intermediate, .. } = *ffn {
-        d.full += 3 * h; // gate and up read h, down writes h
-        d.split += 3 * u64::from(intermediate);
+    if mlp
+        && let Ffn::Dense {
+            intermediate,
+            gated,
+            ..
+        } = *ffn
+    {
+        // gate (if gated) and up read h, down writes h
+        let mats = if gated { 3 } else { 2 };
+        d.full += mats * h;
+        d.split += mats * u64::from(intermediate);
     }
     d
 }
@@ -531,6 +552,8 @@ fn attention_tensors(a: &Attention, h: u64, out: &mut Vec<Tensor>) -> (u64, u32,
             )
         }
         Attention::GatedDeltaNet { .. } => gdn_tensors(a, h, out),
+        Attention::Mamba2 { .. } => mamba2_tensors(a, h, out),
+        Attention::None => (0, 0, 0, 0),
     }
 }
 
@@ -571,11 +594,57 @@ fn gdn_tensors(a: &Attention, h: u64, out: &mut Vec<Tensor>) -> (u64, u32, u64, 
     (0, value_heads, 0, 0)
 }
 
+/// Mamba-2 weights, sharded as Gated DeltaNet: the projections, convolution and per-head
+/// vectors split by heads across TP (vLLM's `MambaMixer2` shards heads and groups); the gated
+/// norm over the inner width also splits by heads (vLLM normalises per group shard). No KV; the
+/// state shards by heads like a KV cache by KV heads.
+fn mamba2_tensors(a: &Attention, h: u64, out: &mut Vec<Tensor>) -> (u64, u32, u64, u64) {
+    let Attention::Mamba2 {
+        heads,
+        head_dim,
+        groups,
+        state,
+        conv_kernel,
+        conv_bias,
+    } = *a
+    else {
+        return (0, 0, 0, 0);
+    };
+    let t = |class, params, shard| Tensor {
+        class,
+        params,
+        shard,
+        count: 1,
+    };
+    let nh = u64::from(heads);
+    let inner = nh * u64::from(head_dim);
+    let gn = u64::from(groups) * u64::from(state);
+    let conv_ch = a.conv_channels();
+    out.push(t(
+        TensorClass::AttnQkv,
+        h * (2 * inner + 2 * gn + nh),
+        Shard::Heads,
+    ));
+    out.push(t(
+        TensorClass::Norm,
+        conv_ch * u64::from(conv_kernel) + if conv_bias { conv_ch } else { 0 } + 3 * nh + inner,
+        Shard::Heads,
+    ));
+    out.push(t(TensorClass::AttnOut, inner * h, Shard::Heads));
+    (0, heads, 0, 0)
+}
+
 fn ffn_tensors(f: &Ffn, h: u64, out: &mut Vec<Tensor>) -> Option<MoeShape> {
     match *f {
-        Ffn::Dense { intermediate, bias } => {
+        Ffn::None => None,
+        Ffn::Dense {
+            intermediate,
+            bias,
+            gated,
+        } => {
             let i = u64::from(intermediate);
-            let params = 3 * h * i + if bias { 2 * i + h } else { 0 };
+            let mats = if gated { 3 } else { 2 };
+            let params = mats * h * i + if bias { (mats - 1) * i + h } else { 0 };
             out.push(Tensor {
                 class: TensorClass::Mlp,
                 params,
@@ -711,7 +780,10 @@ impl Inventory {
                 let (kv, kv_heads, dec, pre) = attention_tensors(&g.attention, h, &mut tensors);
                 let ix = match g.attention {
                     Attention::Mla { indexer, .. } => indexer,
-                    Attention::Gqa { .. } | Attention::GatedDeltaNet { .. } => None,
+                    Attention::Gqa { .. }
+                    | Attention::GatedDeltaNet { .. }
+                    | Attention::Mamba2 { .. }
+                    | Attention::None => None,
                 };
                 let (ssm_state, conv_state) = g.attention.state_elements();
                 let moe = ffn_tensors(&g.ffn, h, &mut tensors);

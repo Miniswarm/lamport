@@ -46,10 +46,26 @@ def test_every_candidate_splits_every_unit_whole(model: str) -> None:
         ("kimi-k2", 6),  # MLA: 64 query heads
         ("llama-3.1-70b", 24),  # 64 query heads
         ("qwen3-30b-a3b", 12),  # 32 query heads
+        ("nemotron-nano-9b-v2", 16),  # 8 Mamba-2 groups / 40 query heads
     ],
 )
 def test_known_refusals(model: str, tp: int) -> None:
     assert tp not in _tps(model, tp)
+
+
+@pytest.mark.parametrize(
+    ("model", "tp"),
+    [
+        ("llama-3.1-70b", 8),
+        ("llama-3.1-70b", 64),
+        ("deepseek-v3", 16),
+        ("qwen3.5-27b", 4),
+        ("gemma-3-1b", 4),
+        ("nemotron-nano-9b-v2", 8),
+    ],
+)
+def test_legal_splits_stay(model: str, tp: int) -> None:
+    assert tp in _tps(model, tp)
 
 
 def test_plan_no_longer_picks_tp3(tmp_path: Path) -> None:
