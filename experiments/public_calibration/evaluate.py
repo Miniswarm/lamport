@@ -52,6 +52,9 @@ SGLANG_SHIPPED = frozenset({"b200x8-nvlink", "h200x8-nvlink", "mi300x8-xgmi", "m
 # external check is NVIDIA NIM's A100 rows (engine not stated), never fitted.
 SGLANG_EXTERNAL = frozenset({"a100x8-nvlink"})
 ENGINE = "vllm"
+# Stage-2 prefill ships only if the file as shipped keeps stage 1's in-sample TPOT median |error|
+# within this much (mean TPOT mixes in prefill steps, so prefill efficiency moves it too).
+TPOT_GUARD = 0.02
 
 
 def _predictor(name: str) -> tuple[dict[str, Any], public.Space, public.Predictor]:
@@ -107,14 +110,16 @@ def _ttft_scores(
     f1: public.Fit, names: tuple[str, ...],
 ) -> tuple[public.Fit, list[float], list[float]]:  # fmt: skip
     """Fit ``names`` to the TTFT points (decode held at stage 1) and score it held out by run
-    and by model; when a run or model is held out, stage 1 is refitted without it too."""
-    f2 = public.fit_points(ROOT, name, ttft, names, fixed=_fixed(f1))
+    and by model; when a run or model is held out, stage 1 is refitted without it too. The TTFT
+    fits are robust (Huber); the stage-1 TPOT refits are not."""
+    f2 = public.fit_points(ROOT, name, ttft, names, fixed=_fixed(f1), robust=True)
 
     def stage1_without(url: str) -> dict[str, float]:
         rest = [p for p in tpot if p.source.url != url]
         return _fixed(public.fit_points(ROOT, name, rest, PARAMS))
 
-    held = public.leave_one_source_out(ROOT, name, ttft, names, fixed_for=stage1_without)
+    held = public.leave_one_source_out(ROOT, name, ttft, names, fixed_for=stage1_without,
+                                       robust=True)  # fmt: skip
     loso = [h.error for h in held]
     lomo: list[float] = []
     for model in sorted({p.model for p in ttft}):
@@ -123,7 +128,7 @@ def _ttft_scores(
         if not rest1 or not rest2:
             continue
         fx = _fixed(public.fit_points(ROOT, name, rest1, PARAMS))
-        g = public.fit_points(ROOT, name, rest2, names, fixed=fx)
+        g = public.fit_points(ROOT, name, rest2, names, fixed=fx, robust=True)
         prm = public.Predictor(ROOT, base, public.space(base, names, fx))
         lomo += [prm.predict(p, _x(g)) / p.value - 1 for p in ttft if p.model == model]
     return f2, loso, lomo
@@ -131,6 +136,13 @@ def _ttft_scores(
 
 def _med(e: list[float]) -> float:
     return float(np.median(np.abs(e))) if e else math.inf
+
+
+def _shipped_predictor(base: dict[str, Any], f2: public.Fit | None) -> public.Predictor:
+    """Stage-1 parameters (``_x`` of the stage-1 fit) on the file as shipped: prefill
+    efficiency from ``f2`` if given, else the default."""
+    final = {} if f2 is None else {"prefill": _fixed(f2)["prefill"]}
+    return public.Predictor(ROOT, base, public.space(base, PARAMS, final))
 
 
 def _stage2(
@@ -141,7 +153,9 @@ def _stage2(
 
     The prefill efficiency ships only if it beats the overhead alone (default efficiency, the
     serving overhead fitted) on both held-out tests: a published TTFT always carries serving
-    overhead, so that, not the bare uncalibrated model, is the baseline it must beat."""
+    overhead, so that, not the bare uncalibrated model, is the baseline it must beat. It must
+    also be identified, and must not cost stage 1's in-sample TPOT (``tpot``, the points ``f1``
+    was fitted to) more than ``TPOT_GUARD`` in median |error|."""
     sp = public.space(base, public.PREFILL_PARAMS, _fixed(f1))
     pr = public.Predictor(ROOT, base, sp)
     ttft, dropped = _usable([p for p in pts if _prefill(p)], pr, sp)
@@ -149,7 +163,13 @@ def _stage2(
         return None, {"points": len(ttft)}
     f2, loso, lomo = _ttft_scores(name, base, ttft, tpot, f1, public.PREFILL_PARAMS)
     _, b_loso, b_lomo = _ttft_scores(name, base, ttft, tpot, f1, ("t0",))
-    ship = _med(loso) < _med(b_loso) and (not lomo or _med(lomo) < _med(b_lomo))
+    beats = _med(loso) < _med(b_loso) and (not lomo or _med(lomo) < _med(b_lomo))
+    identified = next(e.identified for e in f2.estimates if e.name == "prefill")
+    # The same two numbers ``evaluate`` reports as in_sample and in_sample_as_shipped.
+    tpot_stage1 = _med(list(f1.errors()))
+    fpr = _shipped_predictor(base, f2)
+    tpot_shipped = _med([fpr.predict(p, _x(f1)) / p.value - 1 for p in tpot])
+    ship = beats and identified and tpot_shipped <= tpot_stage1 + TPOT_GUARD
     unc_sp = public.space(base, ())
     unc = public.Predictor(ROOT, base, unc_sp)
     ext_pts, _ = _usable([p for p in ext if p.machine == name and _prefill(p)], pr, sp)
@@ -162,6 +182,13 @@ def _stage2(
         "points": len(ttft),
         "dropped_infeasible": dropped,
         "shipped": ship,
+        "tpot_guard": {
+            "beats_overhead_only": beats,
+            "prefill_identified": identified,
+            "tpot_in_sample": tpot_stage1,
+            "tpot_as_shipped_with_prefill": tpot_shipped,
+            "max_increase": TPOT_GUARD,
+        },
         "estimates": {
             e.name: {"value": e.value, "lo": e.lo, "hi": e.hi, "identified": e.identified}
             for e in f2.estimates
@@ -204,6 +231,14 @@ def evaluate(
         _require_sglang_models(name, pts)
     f = public.fit_points(ROOT, name, pts, PARAMS)
     f2, ttft = _stage2(name, base, mine, pts, f, ext)
+    guard = ttft.get("tpot_guard")
+    if guard is None:
+        print(f"{name} ({engine}): stage 2 not fitted ({ttft['points']} TTFT points, < 2 sources)")
+    else:
+        print(f"{name} ({engine}): prefill identified={guard['prefill_identified']} "
+              f"tpot_stage1={100 * guard['tpot_in_sample']:.1f}% "
+              f"tpot_as_shipped={100 * guard['tpot_as_shipped_with_prefill']:.1f}% "
+              f"prefill_ships={ttft['shipped']}")  # fmt: skip
     if ship:
         doc = public.to_calibration(f, base, f2)
         public.write_calibration(
@@ -220,9 +255,7 @@ def evaluate(
         lomo += [pr.predict(p, _x(g)) / p.value - 1 for p in pts if p.model == model]
     # The shipped file: decode from stage 1, prefill efficiency from stage 2. Mean TPOT mixes in
     # prefill steps, so in-sample and external decode accuracy are scored on the file as shipped.
-    final = {} if f2 is None else {"prefill": _fixed(f2)["prefill"]}
-    fsp = public.space(base, PARAMS, final)
-    fpr = public.Predictor(ROOT, base, fsp)
+    fpr = _shipped_predictor(base, f2)
     ext_pts, ext_dropped = _usable([p for p in ext if p.machine == name and _decode(p)], pr, sp)
     by_source: dict[str, dict[str, Any]] = {}
     for p in ext_pts:
