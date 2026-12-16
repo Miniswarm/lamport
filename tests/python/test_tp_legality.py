@@ -94,3 +94,22 @@ def test_gpt_oss_on_seven_devices_is_realisable(tmp_path: Path) -> None:
     assert rc == 0
     launch = json.loads(out.with_suffix(".vllm.json").read_text(encoding="utf-8"))
     assert launch["realisable"], launch["unrealised"]
+
+
+@pytest.mark.parametrize(("groups", "bc"), [(1, "replicate"), (8, "heads")])
+def test_mamba2_bc_replicates_with_one_group(groups: int, bc: str) -> None:
+    """With one group vLLM replicates B and C on every TP shard; with several it splits them."""
+    c = {
+        "hidden_size": 64, "mamba_num_heads": 16, "mamba_head_dim": 8, "n_groups": groups,
+        "ssm_state_size": 4, "conv_kernel": 4, "use_conv_bias": True,
+    }  # fmt: skip
+    h, nh, inner, gn, k = 64, 16, 128, groups * 4, 5
+    tensors, heads, _ = layers._mamba2(c)
+    assert heads == nh
+    assert [(t.cls, t.params, t.shard) for t in tensors] == [
+        ("attn_qkv", h * (2 * inner + nh), "heads"),
+        ("attn_qkv", h * 2 * gn, bc),
+        ("norm", inner * k + 3 * nh + inner, "heads"),
+        ("norm", 2 * gn * k, bc),
+        ("attn_out", inner * h, "heads"),
+    ]

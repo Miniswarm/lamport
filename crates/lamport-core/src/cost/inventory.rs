@@ -596,8 +596,9 @@ fn gdn_tensors(a: &Attention, h: u64, out: &mut Vec<Tensor>) -> (u64, u32, u64, 
 
 /// Mamba-2 weights, sharded as Gated DeltaNet: the projections, convolution and per-head
 /// vectors split by heads across TP (vLLM's `MambaMixer2` shards heads and groups); the gated
-/// norm over the inner width also splits by heads (vLLM normalises per group shard). No KV; the
-/// state shards by heads like a KV cache by KV heads.
+/// norm over the inner width also splits by heads (vLLM normalises per group shard). B and C
+/// (projection and convolution) split by groups, and are replicated on every shard when there
+/// is a single group. No KV; the state shards by heads like a KV cache by KV heads.
 fn mamba2_tensors(a: &Attention, h: u64, out: &mut Vec<Tensor>) -> (u64, u32, u64, u64) {
     let Attention::Mamba2 {
         heads,
@@ -619,17 +620,23 @@ fn mamba2_tensors(a: &Attention, h: u64, out: &mut Vec<Tensor>) -> (u64, u32, u6
     let nh = u64::from(heads);
     let inner = nh * u64::from(head_dim);
     let gn = u64::from(groups) * u64::from(state);
-    let conv_ch = a.conv_channels();
-    out.push(t(
-        TensorClass::AttnQkv,
-        h * (2 * inner + 2 * gn + nh),
-        Shard::Heads,
-    ));
+    // z, x and dt split by heads; B and C split by groups, or are replicated on every shard
+    // when there is a single group (vLLM's `MambaMixer2` replicates the lone group).
+    let bc = if groups == 1 {
+        Shard::Replicate
+    } else {
+        Shard::Heads
+    };
+    let k = u64::from(conv_kernel) + u64::from(conv_bias);
+    debug_assert_eq!(a.conv_channels(), inner + 2 * gn);
+    out.push(t(TensorClass::AttnQkv, h * (2 * inner + nh), Shard::Heads));
+    out.push(t(TensorClass::AttnQkv, h * 2 * gn, bc));
     out.push(t(
         TensorClass::Norm,
-        conv_ch * u64::from(conv_kernel) + if conv_bias { conv_ch } else { 0 } + 3 * nh + inner,
+        inner * k + 3 * nh + inner,
         Shard::Heads,
     ));
+    out.push(t(TensorClass::Norm, 2 * gn * k, bc));
     out.push(t(TensorClass::AttnOut, inner * h, Shard::Heads));
     (0, heads, 0, 0)
 }
@@ -844,6 +851,51 @@ impl Inventory {
             holds_head: true,
             tp_units: units,
             model_type: spec.source.model_type.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mamba2(groups: u32) -> Vec<Tensor> {
+        let a = Attention::Mamba2 {
+            heads: 16,
+            head_dim: 8,
+            groups,
+            state: 4,
+            conv_kernel: 4,
+            conv_bias: true,
+        };
+        let mut out = Vec::new();
+        mamba2_tensors(&a, 64, &mut out);
+        out
+    }
+
+    /// With one group vLLM replicates B and C on every TP shard; with several it splits them.
+    #[test]
+    fn mamba2_bc_replicates_with_one_group() {
+        let (h, nh, inner, state, k) = (64u64, 16u64, 128u64, 4u64, 5u64);
+        for groups in [1u32, 8] {
+            let gn = u64::from(groups) * state;
+            let bc = if groups == 1 {
+                Shard::Replicate
+            } else {
+                Shard::Heads
+            };
+            let got: Vec<_> = mamba2(groups)
+                .iter()
+                .map(|t| (t.class, t.params, t.shard))
+                .collect();
+            let want = vec![
+                (TensorClass::AttnQkv, h * (2 * inner + nh), Shard::Heads),
+                (TensorClass::AttnQkv, h * 2 * gn, bc),
+                (TensorClass::Norm, inner * k + 3 * nh + inner, Shard::Heads),
+                (TensorClass::Norm, 2 * gn * k, bc),
+                (TensorClass::AttnOut, inner * h, Shard::Heads),
+            ];
+            assert_eq!(got, want, "groups={groups}");
         }
     }
 }

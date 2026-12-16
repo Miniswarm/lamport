@@ -305,19 +305,24 @@ def _attention(
 
 def _mamba2(c: dict[str, Any]) -> tuple[list[Tensor], int, int]:
     """Mamba-2 weights, sharded as Gated DeltaNet: projections, convolution, per-head vectors
-    and the gated norm split by heads. Returns (tensors, heads, recurrent FLOPs per token)."""
+    and the gated norm split by heads; B and C (projection and convolution) split by groups,
+    replicated when there is one group (vLLM's MambaMixer2 replicates the lone group).
+    Returns (tensors, heads, recurrent FLOPs per token)."""
     h = c["hidden_size"]
     nh = c["mamba_num_heads"]
     inner = nh * c["mamba_head_dim"]
     gn = c["n_groups"] * c["ssm_state_size"]
     conv_ch = inner + 2 * gn
     k = c["conv_kernel"]
+    kb = k + (1 if c.get("use_conv_bias", True) else 0)
+    bc: Shard = "replicate" if c["n_groups"] == 1 else "heads"
     t = [
-        Tensor("attn_qkv", h * (2 * inner + 2 * gn + nh), "heads"),  # z, x, B, C, dt
-        Tensor("norm", conv_ch * k + (conv_ch if c.get("use_conv_bias", True) else 0)
-               + 3 * nh + inner, "heads"),
+        Tensor("attn_qkv", h * (2 * inner + nh), "heads"),  # z, x, dt
+        Tensor("attn_qkv", h * 2 * gn, bc),  # B, C
+        Tensor("norm", inner * kb + 3 * nh + inner, "heads"),
+        Tensor("norm", 2 * gn * kb, bc),  # convolution over B, C
         Tensor("attn_out", inner * h, "heads"),
-    ]  # fmt: skip
+    ]
     ssm, _ = mamba2_state(c)
     # Per state element: decay, the dt·B·x update and the C read-out; plus the convolution.
     return t, nh, 5 * ssm + 2 * conv_ch * k
