@@ -50,7 +50,7 @@ All three are machine parameters that published results pin down.
 
 The downloaded `inferencemax.yaml` contains 1,154 measurements each of TPOT, TTFT and throughput. Its file SHA-256 is `1f3d4d43879534380871865a126bd4a5796326b1efc58608d743bbbfcab3a2ed`. Each shipped calibration's `data_sha256` covers only its fitted points, including any shipped prefill fit. `convert.py` builds the NIM and AMD files from the collected tables.
 
-`sglang.yaml` applies the same single-node, aggregated, non-speculative, no-DP-attention selection to the official SGLang Cookbook (`sglang.benchmark.server_traffic` / `sglang serve`) and LMSYS `gpt-oss` blog (`bench_one_batch_server` at batch size 1). Cookbook `random` and ShareGPT runs print exact total input tokens, generated tokens and successful requests, so the corpus records each run's exact mean ISL and OSL alongside verbatim mean TPOT, median TTFT (or mean TTFT where only mean is printed) and output throughput. It spans DeepSeek-R1-0528, gpt-oss-120b, Qwen3-Next-80B-A3B and Qwen3-235B-A22B on 8× B200; Gemma-4-12B, Gemma-4-26B-A4B and Gemma-4-31B (text-only runs, TP1/TP2) on 8× H200; DeepSeek-V3.1, Llama-4-Scout, Llama-4-Maverick, Gemma-4-26B-A4B and Gemma-4-31B on 8× MI300X; Llama-3.1-70B on 8× A100; and gpt-oss-120b batch-1 throughput on B200 and H100.
+`sglang.yaml` applies the same single-node, aggregated, non-speculative, no-DP-attention selection to the official SGLang Cookbook (`sglang.benchmark.server_traffic` / `sglang serve`) and LMSYS `gpt-oss` blog (`bench_one_batch_server` at batch size 1). Cookbook `random` and ShareGPT runs print exact total input tokens, generated tokens and successful requests, so the corpus records each run's exact mean ISL and OSL alongside verbatim mean TPOT, median TTFT and output throughput. It spans DeepSeek-R1-0528, gpt-oss-120b, Qwen3-Next-80B-A3B and Qwen3-235B-A22B on 8× B200; DeepSeek-V3.1, Llama-4-Scout and Llama-4-Maverick on 8× MI300X; Llama-3.1-70B on 8× A100; and gpt-oss-120b batch-1 throughput on B200 and H100.
 
 Points the uncalibrated model can't fit in memory are left out of every fit and every score, and counted (at most 3 per machine). For these, Lamport's capacity reserve says no, where the engine queues requests instead.
 
@@ -151,7 +151,7 @@ Combining `inferencemax.yaml` (DeepSeek-R1) with `sglang.yaml` (SGLang Cookbook)
 
 | Machine | Points (sources) | Models | Uncalibrated (bias) | In sample | Held-out run | Held-out model (p90) | Shipped |
 |---|---|---|---|---|---|---|---|
-| 8× H200 | 21 (4) | DeepSeek-R1, Gemma-4-12B, Gemma-4-26B-A4B, Gemma-4-31B | 38% (−38%) | 8% | **9%** | **18%** (28%) | yes |
+| 8× MI300X | 30 (5) | DeepSeek-R1/V3.1, Llama-4-Scout, Llama-4-Maverick | 70% (−70%) | 26% | **28%** | **32%** (78%) | yes |
 | 8× B200 | 40 (6) | DeepSeek-R1, gpt-oss-120b, Qwen3-Next-80B-A3B, Qwen3-235B-A22B | 64% (−64%) | 15% | **19%** | **25%** (75%) | yes |
 | 8× MI300X | 34 (6) | DeepSeek-R1/V3.1, Llama-4-Scout, Llama-4-Maverick, Gemma-4-26B-A4B, Gemma-4-31B | 69% (−69%) | 25% | **29%** | **30%** (71%) | yes |
 | 8× MI355X | 55 (8) | DeepSeek-R1, Qwen3.5-397B-A17B | 57% (−57%) | 20% | **22%** | **13%** (46%) | yes |
@@ -160,12 +160,12 @@ Combining `inferencemax.yaml` (DeepSeek-R1) with `sglang.yaml` (SGLang Cookbook)
 
 | Machine | Bandwidth reached | Hop latency | Host time per step |
 |---|---|---|---|
-| H200 *(shipped)* | 75% [51, 100] | 8.7 µs [1.4, 53] *(unidentified)* | 3.6 ms [1.8, 7.2] |
+| MI300X *(shipped)* | 38% [24, 59] | 2.5 µs [0.1, 53] *(unidentified)* | 9.1 ms [2.2, 38] |
 | B200 *(shipped)* | 52% [35, 78] | 3.9 µs [0.2, 64] *(unidentified)* | 5.4 ms [3.5, 8.4] |
 | MI300X *(shipped)* | 39% [27, 56] | 3.0 µs [0.2, 50] *(unidentified)* | 8.8 ms [2.7, 29] |
 | MI355X *(shipped)* | 74% [48, 100] | 2.9 µs [0.2, 36] *(unidentified)* | 9.1 ms [4.7, 17.5] |
 
-- On all three machines, fitting to `sglang.yaml` alone (never seeing InferenceMAX) already cuts error on the held-out InferenceMAX SGLang runs from 36% to 15% on H200 (`n=15`), from 66% to 19% on MI300X (`n=15`), and from 64% to 23% on B200 (`n=18`). On the never-fitted NVIDIA NIM H200 table (`n=81`, Llama-3.1-8B and 70B), the shipped H200 SGLang calibration cuts median error from 36% to 23%.
+- On both machines, fitting to `sglang.yaml` alone (never seeing InferenceMAX) already cuts error on the held-out InferenceMAX SGLang runs from 66% to 25% on MI300X (`n=15`) and from 64% to 23% on B200 (`n=18`).
 - B200 was not shipped while 27 of its 31 points were DeepSeek-R1 (61 layers, driving `c0 ≈ 5.1 ms`) and gpt-oss-120b and Qwen3-Next-80B-A3B had only two ShareGPT points each: holding out DeepSeek-R1 left four points across two disparate architectures, giving 55% held-out-model error. Qwen3-235B-A22B (94 layers, 128 experts; nine runs: standard 1k/1k at concurrency 1, 16 and 100, reasoning 1k/8k and summarization 8k/1k at 1, 16 and 64) adds a third non-DeepSeek model, so 13 of 40 points are now non-DeepSeek and held-out-model error is 25%. The 90th percentile stays high (75%), so a model unlike any in the corpus can still be far off.
 - On stage-2 TTFT (concurrency ≤ 16), prefill efficiency did not beat the overhead-only baseline on both held-out tests for H200 (`n=12`, held-out run 47% vs 42%, held-out model 47% vs 50%, serving overhead 41 ms) or MI300X (`n=21`, held-out run 45% vs 37%, held-out model 51% vs 54%, serving overhead 70 ms), so prefill stays at the model default there. On B200 (`n=29` with the Qwen3-235B-A22B points; was `n=23`, 41% vs 48% and 76% vs 76%) it now does on both (held-out run 44% vs 48%, held-out model 48% vs 59%), so the B200 SGLang calibration ships prefill efficiency 0.14 [0.07, 0.28] with a 104 ms serving overhead. TTFT error stays large either way.
 - On MI355X, holding out both Qwen3.5 precisions together gives 10.8% median TPOT error across 38 points (57.4% uncalibrated). Holding out DeepSeek-R1 gives 22.7% across 17 points (50.9% uncalibrated). These are only two model folds. Qwen3.5 dominates the pooled median and its 90th percentile is still 52.7%. The 27 low-concurrency TTFT points favour a fitted prefill efficiency by run (47.8% vs 50.3% for overhead alone) but lose by model (61.1% vs 56.6%), so prefill stays at the default.
@@ -179,6 +179,10 @@ Mean TPOT pins down decode, not prefill. A second stage fits **prefill compute e
 **`t0`, the serving overhead.** This covers HTTP, tokenisation, scheduling and waiting for the step in flight. Fitting it alongside prefill efficiency keeps that efficiency from absorbing the overhead and over-predicting long prompts. We report `t0` (28–39 ms on vLLM) separately because Lamport's TTFT measures compute time.
 
 **When prefill efficiency ships.** A published TTFT always includes serving overhead. So the baseline a fitted prefill efficiency must beat is not the bare uncalibrated model, but the default efficiency with `t0` fitted. It ships for a machine only if it beats that baseline on **both** held-out tests. When a run or model is held out, stage 1 is refitted without it too, so neither stage ever sees the data it's scored on.
+
+**Robust to wild TTFT points.** A few published TTFTs are far off any compute model (queueing or a cold start the run didn't report), and least squares lets one of them drag `t0` and prefill efficiency for every other point. So stage 2, its held-out refits and the overhead-only baseline use a Huber loss (`fit_points(..., robust=True)`): iteratively reweighted least squares with tuning constant 1.345 on a residual scale of 1.4826 × the median absolute deviation (floored at 5%). A point more than 1.345 scales off gets weight 1.345 / |r/s|, and the sandwich covariance uses the same weights. Stage 1 (TPOT) is unchanged.
+
+**TPOT is preserved.** Mean TPOT mixes in prefill steps, so a prefill efficiency fitted to TTFT also moves decode accuracy. Prefill efficiency therefore ships only if it is also identified (its interval narrower than half the prior's) and the file as shipped keeps stage 1's in-sample TPOT median error at or below stage 1's own held-out-run TPOT error (so any TPOT shift stays within stage 1's held-out generalization spread, with no fixed threshold). `evaluate.py` prints these numbers for each machine.
 
 Median absolute TTFT error, concurrency ≤ 16. Each held-out column shows the fitted prefill efficiency, then the default efficiency with `t0` fitted in brackets:
 
