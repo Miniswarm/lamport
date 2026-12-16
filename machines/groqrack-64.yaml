@@ -1,0 +1,96 @@
+# GroqRack (64 active GroqChip1 / TSP v1 accelerators across 8x 8-card GroqNode servers),
+# interconnected via Groq's RealScale chip-to-chip Dragonfly network (no external switches).
+#
+# Primary sources (all checked 2026-12-16):
+# - Dennis Abts et al., "Think Fast: A Tensor Streaming Processor (TSP) for Accelerating
+#   Deep Learning Workloads", ACM/IEEE ISCA 2020 (doi:10.1109/ISCA45697.2020.00023):
+#   https://cdn.sanity.io/files/chol0sk5/production/16e7e13197dfe5f52d3b0ed62e29620662c38743.pdf
+# - Dennis Abts et al., "A Software-Defined Tensor Streaming Multiprocessor for Large-Scale
+#   Machine Learning", ACM/IEEE ISCA 2022 (doi:10.1145/3470496.3527405):
+#   https://cdn.sanity.io/files/chol0sk5/production/81d0c45ed70a10f1804bbd82f2d0076af1186ff0.pdf
+# - GroqCard Accelerator Product Brief:
+#   https://cdn.sanity.io/files/chol0sk5/production/ec9c0e1b3f1e07f7389df879af71529abd66d662.pdf
+# - GroqNode Server Product Brief:
+#   https://cdn.sanity.io/files/chol0sk5/production/7a32f5b5843eb1c12279dbf23fa23e3da5f07f62.pdf
+# - RealScale Chip-to-Chip Interconnect Technology Technical Document:
+#   https://cdn.sanity.io/files/chol0sk5/production/e46afbbba8b35a206499c165eb457502a52e710f.pdf
+#
+# Notes:
+# - Capacity convention: ISCA 2020 and ISCA 2022 state 220 MiB of globally shared on-die SRAM
+#   per TSP (220 * 1024^2 = 230,686,720 B, rounded to 230 MB in GroqCard marketing briefs).
+#   The exact binary figure (220 MiB) is used here; 64 active chips yield 14,080 MiB (13.75 GiB).
+#   A physical GroqRack houses 8 active compute GroqNodes plus 1 spare/redundant node; this
+#   file models the 64 active compute chips.
+# - Streaming roofline: SRAM path omits latency_ns (no startup term), matching tpu-v6e-8.yaml.
+# - Interconnect: Each TSP partitions its 11 RealScale C2C links (15 GB/s effective per link
+#   per direction) into 7 local all-to-all links inside an 8-chip GroqNode (105 GB/s per chip
+#   per direction) and 4 global links (32 external ports per node, 50 GB/s global bisection
+#   bandwidth per TSP; ISCA 2022). Pipelined network latency is 722 ns per hop (ISCA 2022).
+# - Not calibrated on hardware: compute efficiencies are uncalibrated defaults (marked assumed).
+# - See experiments/groq/check.py for an uncalibrated TPOT diagnostic against GroqCloud's
+#   published Llama 3 8B throughput (877 tok/s, Artificial Analysis / Groq blog, April 2024).
+schema: machine-v1
+name: groqrack-64
+description: "GroqRack (64x GroqChip1 / TSP v1 across 8x 8-card GroqNode servers), RealScale Dragonfly interconnect"
+cost_kind: layerwise
+device_count: 64
+vendor_totals:
+  per: machine
+  tiers:
+    sram: {capacity_bytes: 14080MiB, read_bytes_per_s: 5120TB/s}
+  peak_flops_per_s: {int8: 48000e12, fp16: 12032e12}
+  source:
+    ref: "64 active GroqChip1/TSP accelerators (8 compute GroqNodes x 8 GroqCards; GroqRack Compute Cluster / RealScale TechDoc): 64 x 220 MiB = 14,080 MiB (13.75 GiB) SRAM, 64 x 80 TB/s = 5,120 TB/s on-die bandwidth, 64 x 750 TOPS = 48 POPS INT8, 64 x 188 TFLOPS = 12.032 PFLOPS FP16 (Abts et al., ISCA 2020 & ISCA 2022; GroqCard Product Brief)"
+    confidence: paper
+device:
+  paths:
+    - id: sram
+      read_bytes_per_s: 80TB/s
+      source:
+        ref: "80 TB/s aggregate on-die SRAM bandwidth per GroqChip1/TSP at 900 MHz (Abts et al., ISCA 2020, doi:10.1109/ISCA45697.2020.00023; GroqCard Accelerator Product Brief). Streaming roofline only (latency_ns omitted)."
+        confidence: paper
+  tiers:
+    - name: sram
+      kind: sram
+      path: sram
+      capacity_bytes: 220MiB
+      kv_formats: [fp16]
+      uses: [weights, kv, scratch]
+      source:
+        ref: "220 MiB globally shared on-die SRAM per TSP (Abts et al., ISCA 2020, doi:10.1109/ISCA45697.2020.00023; ISCA 2022, doi:10.1145/3470496.3527405; rounded to 230 MB decimal in GroqCard Product Brief)"
+        confidence: paper
+  compute:
+    peak_flops_per_s:
+      int8: 750e12
+      fp16: 188e12
+    efficiency: {decode: 0.7, prefill: 0.75, attention: 0.6}
+    source:
+      ref: "Dense peaks at 900 MHz: 750 TOPS INT8 and 188 TFLOPS FP16 per GroqChip1/TSP (GroqCard Accelerator Product Brief; ALCF Groq AI Testbed docs; Abts et al., ISCA 2020). Block marked assumed because decode/prefill/attention efficiencies are uncalibrated defaults."
+      confidence: assumed
+topology:
+  - level: node
+    devices: 8
+    bytes_per_s: 105GB/s
+    link_bytes_per_s: 15GB/s
+    hop_ns: 722
+    shared: false
+    source:
+      ref: "GroqNode 8-chip all-to-all local group: each TSP partitions its 11 RealScale C2C links into 7 local links and 4 global links (Abts et al., ISCA 2022, doi:10.1145/3470496.3527405). Each link provides 15 GB/s effective bandwidth per direction (RealScale TechDoc), giving 7 x 15 = 105 GB/s per chip per direction; pipelined network latency is 722 ns per hop (Abts et al., ISCA 2022)."
+      confidence: paper
+  - level: rack
+    devices: 8
+    bytes_per_s: 50GB/s
+    hop_ns: 722
+    shared: false
+    source:
+      ref: "GroqRack 8-node (64-TSP) all-to-all Dragonfly group via 32 external RealScale ports per node (4 global links per TSP): 50 GB/s global bisection bandwidth per TSP and 722 ns per hop (Abts et al., ISCA 2022, doi:10.1145/3470496.3527405; GroqNode Product Brief; RealScale TechDoc)."
+      confidence: paper
+capabilities:
+  hal_level: 0
+  decode_from_host: false
+vendor_rules:
+  - rule: "weights and KV cache resident in globally shared on-die SRAM across the RealScale Dragonfly mesh; no HBM or host-DRAM decode"
+    source: "Abts et al., ISCA 2022 (doi:10.1145/3470496.3527405); RealScale Chip-to-Chip Interconnect Technology TechDoc"
+source:
+  ref: "Abts et al., ISCA 2020 (doi:10.1109/ISCA45697.2020.00023) & ISCA 2022 (doi:10.1145/3470496.3527405); GroqCard, GroqNode, and RealScale official technical briefs"
+  confidence: paper
