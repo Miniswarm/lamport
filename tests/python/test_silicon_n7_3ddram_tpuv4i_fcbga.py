@@ -93,6 +93,9 @@ def test_ch8_n7_3ddram_tpuv4i_fcbga_sizing_scores_and_uses_zero_host_memory(
     book = load_silicon(SOURCED)
     assert book.excluded(m) is None
     assert book.cost(m) == pytest.approx(best["cost"], rel=1e-9)
+    bd = book.breakdown(m)
+    assert book.static_w == pytest.approx((55.0 / 400.0) * bd["area_mm2"], abs=0.01)
+    assert bd["power_w"] < 1000.0
 
     cm = _core.CostModel.from_machine_json(str(MODEL / "config.json"), json.dumps(m))
     plan_req = json.dumps({"weight_format": "fp8", "kv_format": "fp8", "compute_format": None})
