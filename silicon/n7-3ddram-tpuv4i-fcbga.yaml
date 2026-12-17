@@ -8,7 +8,8 @@
 #     bound) x this design's 297.314 mm2 die = 40.88 W, per the maintainer's cross-chip ruling on #178
 #     (replaces the board-level A100 72.9 W of #173).
 #   - `@zoupeng-ai` (#176): organic FC-BGA packaging instead of a 2.5D CoWoS interposer. Both
-#     `packaging` figures and their derivation are taken unchanged from #176.
+#     `packaging` figures are #176's corrected linear fit ($8 intercept + $0.0306/mm2), unchanged; the
+#     earlier pair ($32.50 + $0.0594/mm2) double-counted (maintainer review on #178).
 #
 # What is new here: `area.compute` moves from the ATLAS FP16 proxy (908 mm2/PFLOPS, `estimate`) to a
 # native-BF16 figure from fabricated 7 nm silicon, Google TPUv4i (Jouppi et al., ISCA 2021):
@@ -85,12 +86,11 @@ memory:
     source: {ref: "Derived recurring manufacturing cost midpoint (no public 3D-DRAM price sheet): Bai, Fan, Zhu, Zhang & Xie, AccelStack: A Cost-Driven Analysis of 3D-Stacked LLM Accelerators, IEEE/ACM ICCAD 2025 (doi:10.1109/ICCAD66269.2025.11240867, https://baichen318.github.io/misc/c20-paper.pdf, artifact https://github.com/baichen318/accel-stack, Sec. III-D Eqs. 12-13, Fig. 11; derivation credited to @zoupeng-ai in PR #162). Recurring DRAM die + 3D hybrid bonding cost across the four HVM 64 GB 4-die configurations spans $9.63/GB (4-chiplet WoW), $11.57/GB (4-chiplet DoW), $16.50/GB (monolithic WoW), and $19.43/GB (monolithic DoW); midpoint = $14.53/GB (excludes commercial margin)", confidence: assumed}
 packaging:
   per_device:
-    price: 32.5
-    range: [15, 50]
-    source: {ref: "Organic FC-BGA packaging as introduced by @zoupeng-ai in PR #176 (silicon/n7-3ddram-fcbga.yaml), figure and derivation unchanged: Silicon Analysts packaging cost breakdown (https://siliconanalysts.com/analysis/cowos-packaging-cost-chiplet-vs-monolithic-2026, 2026, Monolithic ~800 mm2 cost table): standard FC-BGA packaging and assembly $15-$50 per monolithic package (no 2.5D CoWoS silicon interposer is needed when DRAM is 3D hybrid-bonded onto the logic die with no off-chip HBM, matching AccelStack ICCAD 2025 monolithic OS packaging where 3D hybrid bonding is already included in memory.stacked_dram); midpoint of the reported range", confidence: estimate}
+    price: 8
+    source: {ref: "Linear fit as corrected by @zoupeng-ai in PR #176 (f2165e4) and requested by the maintainer on #178, figures unchanged from #176: Silicon Analysts Semiconductor Cost Guide (https://siliconanalysts.com/guide/semiconductor-costs, Packaging Costs table): 'FC-BGA (flip-chip) $8, Standard CPUs, GPUs', used as the intercept of the line (no 2.5D CoWoS silicon interposer is needed when DRAM is 3D hybrid-bonded onto the logic die with no off-chip HBM; 3D hybrid bonding is already included in memory.stacked_dram)", confidence: estimate}
   per_mm2:
-    price: 0.0594
-    source: {ref: "As derived by @zoupeng-ai in PR #176, unchanged: Silicon Analysts packaging cost breakdown (https://siliconanalysts.com/analysis/cowos-packaging-cost-chiplet-vs-monolithic-2026, 2026): incremental monolithic FC-BGA area slope between Meta MTIA v2 (421 mm2 standard BGA, $10.00 midpoint of $5-$15) and monolithic ~800 mm2 FC-BGA ($32.50 midpoint of $15-$50): ($32.50 - $10.00) / (800 - 421 mm2) = $0.0594/mm2; paired with the full $32.50 fixed term", confidence: estimate}
+    price: 0.0306
+    source: {ref: "As derived by @zoupeng-ai in PR #176 (f2165e4), unchanged: line from the $8 FC-BGA baseline (https://siliconanalysts.com/guide/semiconductor-costs) to monolithic ~800 mm2 FC-BGA packaging/assembly $15-$50, midpoint $32.50 (https://siliconanalysts.com/analysis/cowos-packaging-cost-chiplet-vs-monolithic-2026, monolithic ~800 mm2 cost table): ($32.50 - $8.00) / 800 mm2 = $0.030625/mm2, rounded to $0.0306/mm2. Check: $8 + $0.0306 x 800 = $32.48 at 800 mm2; $17.10 at this design's 297.314 mm2 die. The same page prints Meta MTIA v2 (421 mm2, standard BGA, no HBM) at ~$5-15; this line gives $20.88 there, i.e. above that range. Replaces the earlier pair ($32.50 fixed + $0.0594/mm2), which double-counted (about $80 at 800 mm2)", confidence: estimate}
 power:
   static_w:
     value: 40.88
