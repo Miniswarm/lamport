@@ -33,7 +33,16 @@
 # - Host DRAM bandwidth and NVMe: each GroqNode's 2 EPYC sockets give 2 x 204.8 GB/s (AMD, 8 ch DDR4-3200) = 409.6 GB/s,
 #   modelled as shared node host_dram over devices 0..7 (via on the pcie path). The GroqNode brief lists an
 #   integrated 7.68 TB PCIe NVMe SSD (0.96 TB/card) without any drive throughput, so the nvme tier reuses the
-#   pcie path as a ceiling. No external storage/NIC block is modelled (brief lists 200Gb/s HDR IB or Ethernet NIC, not 100GE).
+#   pcie path as a ceiling.
+# - Rack data network and rack NVMe server: the GroqRack GR1-B9A spec sheet (p.2,
+#   https://cdn.sanity.io/files/chol0sk5/production/8a95148e224786fcd1aef196b2b43cf5a5fafad5.pdf) lists an
+#   "NVMe Server with dual AMD EYPC 7413 Processors with 8 x 7.68TB NVME installed for data (61.44TB total storage)"
+#   and "2 x 100GE Ethernet Switches (data network + redundancy)". It coexists with the per-node local SSD.
+#   Modelled as tier nvme_rack (61.44 TB / 64 cards = 960 GB equal share) on path rack_net, which goes through the
+#   node's host DRAM, the node NIC ("200Gb/s HDR Infiniband or Ethernet NIC", GroqNode brief p.2 = 25 GB/s, one NIC
+#   assumed since no count is given) and one rack data switch at 12.5 GB/s shared by all 64 cards (single active
+#   100GE port ceiling; redundant switch excluded). No claim is made about drive speed, the NVMe server's own
+#   uplink count, or how many switch ports each node actually cables.
 # - Streaming roofline: SRAM and PCIe paths omit latency_ns (no startup term), matching tpu-v6e-8.yaml.
 # - Interconnect: Each TSP partitions its 11 RealScale C2C links into 7 local all-to-all links
 #   inside an 8-chip GroqNode and 4 global links (32 external ports per node; ISCA 2022).
@@ -56,6 +65,7 @@ vendor_totals:
     sram: {capacity_bytes: 14080MiB, read_bytes_per_s: 5120TB/s}
     host: {capacity_bytes: 8192GiB}
     nvme: {capacity_bytes: 61.44TB}
+    nvme_rack: {capacity_bytes: 61.44TB}
   peak_flops_per_s: {int8: 48000e12, fp16: 12032e12}
   source:
     ref: "64 active GroqChip1/TSP accelerators (8 compute GroqNodes x 8 GroqCards; GroqRack Compute Cluster / RealScale TechDoc): 64 x 220 MiB = 14,080 MiB (13.75 GiB) SRAM (Abts et al., ISCA 2020 & ISCA 2022); 64 x 80 TB/s = 5,120 TB/s on-die bandwidth, 64 x 750 TOPS = 48 POPS INT8, 64 x 188 TFLOPS = 12.032 PFLOPS FP16 (GroqCard Accelerator Product Brief); 8 active GroqNodes x 1024 GiB = 8192 GiB host DDR4 (GroqNode GN1-B8C Product Brief; STAC-ML audited GROQ221014)"
@@ -74,6 +84,14 @@ device:
       via: [host_dram]
       source:
         ref: "PCIe Gen4 x16 host interface per GroqCard GC1-010B (GroqCard Accelerator Product Brief; Molex/BittWare GroqCard datasheet): 16 GT/s x 16 lanes x (128/130) / 8 = 31.508 GB/s coded line rate per direction (published as up to 31.5 GB/s). Streaming roofline ceiling only (latency_ns omitted)."
+        confidence: vendor_doc
+    - id: rack_net
+      read_bytes_per_s: 31507692307.69231
+      write_bytes_per_s: 31507692307.69231
+      duplex: full
+      via: [host_dram, node_nic, rack_data_switch]
+      source:
+        ref: "Card-side end of the route to the rack NVMe server: the same PCIe Gen4 x16 host interface per GroqCard GC1-010B as path pcie (GroqCard Accelerator Product Brief: 16 GT/s x 16 lanes x (128/130) / 8 = 31.508 GB/s coded line rate per direction). The binding limits on this route are the shared nodes it passes: host_dram, node_nic (25 GB/s per node) and rack_data_switch (12.5 GB/s per rack). Streaming ceiling only (latency_ns omitted)."
         confidence: vendor_doc
   tiers:
     - name: sram
@@ -100,6 +118,14 @@ device:
       uses: [scratch]
       source:
         ref: "Integrated 7.68 TB PCIe NVMe SSD device on-host per 8-card GroqNode GN1-B8C (GroqNode Server Product Brief, p.2, High-performance Storage; https://cdn.sanity.io/files/chol0sk5/production/7a32f5b5843eb1c12279dbf23fa23e3da5f07f62.pdf) / 8 GroqCards = 0.96 TB equal-share upper bound per card (61.44 TB across 8 active nodes). Local data scratch only; the brief gives no drive interface or throughput figure, so this tier reuses the card PCIe host path as a ceiling (the drive itself may be slower)."
+        confidence: vendor_doc
+    - name: nvme_rack
+      kind: nvme
+      path: rack_net
+      capacity_bytes: 960GB
+      uses: [scratch]
+      source:
+        ref: "GroqRack GR1-B9A spec sheet p.2, NVMe Server row: 'NVMe Server with dual AMD EYPC 7413 Processors with 8 x 7.68TB NVME installed for data (61.44TB total storage)' (https://cdn.sanity.io/files/chol0sk5/production/8a95148e224786fcd1aef196b2b43cf5a5fafad5.pdf) / 64 active GroqCards = 960 GB equal-share upper bound per card. Separate rack server, reached over the rack data network (path rack_net); coexists with the per-node local SSD (tier nvme). Data scratch only; no drive interface or throughput figure is published, so none is claimed."
         confidence: vendor_doc
   compute:
     peak_flops_per_s:
@@ -133,6 +159,18 @@ shared_nodes:
     devices: [0, 1, 2, 3, 4, 5, 6, 7]
     source:
       ref: "Each 8-card GroqNode has 2 x AMD EPYC (7313 per GroqNode brief p.2; 7413 in STAC-ML GROQ221014) with DDR4-3200: AMD lists 8 memory channels, up to 3200 MT/s, Per Socket Mem BW 204.8 GB/s for both the EPYC 7313 and 7413 (https://www.amd.com/en/products/processors/server/epyc/7003-series/amd-epyc-7413.html), so 2 x 204.8 = 409.6 GB/s peak per node (16 x 64 GB RDIMMs populate both sockets), shared by the node's 8 GroqCards (51.2 GB/s equal share per card). Representative node [0..7] enforces the 8-card sharing cap for plans of 2..64 cards."
+      confidence: vendor_doc
+  - id: node_nic
+    bytes_per_s: 25GB/s
+    devices: [0, 1, 2, 3, 4, 5, 6, 7]
+    source:
+      ref: "GroqNode GN1-B8C Server Product Brief p.2, Cluster-ready row: '200Gb/s HDR Infiniband or Ethernet NIC' (https://cdn.sanity.io/files/chol0sk5/production/7a32f5b5843eb1c12279dbf23fa23e3da5f07f62.pdf): 200 Gb/s / 8 = 25 GB/s line rate per direction, shared by the node's 8 GroqCards (3.125 GB/s equal share). The brief gives no NIC count; one NIC is modelled. Representative node [0..7]."
+      confidence: vendor_doc
+  - id: rack_data_switch
+    bytes_per_s: 12.5GB/s
+    devices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63]
+    source:
+      ref: "GroqRack GR1-B9A spec sheet p.2, Ethernet row: '2 x 100GE Ethernet Switches (data network + redundancy) with min 32 x QSFP28 ports' (https://cdn.sanity.io/files/chol0sk5/production/8a95148e224786fcd1aef196b2b43cf5a5fafad5.pdf). Single active 100GE port ceiling; redundant switch excluded: 100 Gb/s / 8 = 12.5 GB/s per direction into the rack NVMe server, shared by all 64 cards. No claim about the actual cable or uplink count."
       confidence: vendor_doc
 capabilities:
   hal_level: 0
