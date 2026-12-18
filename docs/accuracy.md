@@ -70,13 +70,13 @@ Not fitted yet:
 | 8× H100 | 42% | 5% | 9% | 10% (NVIDIA NIM, 236 points) |
 | 8× H200 | 47% | 7% | 8% | 17% (NVIDIA NIM, 81 points) |
 | 8× B200 | 45% | 11% | 33% | — |
-| 8× MI300X | 55% | 14% | 17% | 4% (AMD ROCm blog, 32 points) |
-| 8× MI325X | 59% | 28% | 27% | — |
+| 8× MI300X | 56% | 15% | 20% | 5% (AMD ROCm blog, 32 points) |
+| 8× MI325X | 60% | 29% | 32% | — |
 | 8× MI355X | 54% | 12% | 37% | — |
 
-**Serving under load.** 186 published high-concurrency runs (32–256 concurrent requests) were replayed through `lamport pd`'s serving simulator. Calibrated, output throughput per GPU is 5–15% off by median, against 63–115% uncalibrated; it was never fitted. Median TTFT under load is 11–24% off even with serving overhead added, low on five of the six machines, so TTFT-bound capacity is optimistic ([details](design/public-calibration.md#serving-under-load)).
+**Serving under load.** 186 published high-concurrency runs (32–256 concurrent requests) were replayed through `lamport pd`'s serving simulator. Calibrated, output throughput per GPU is 6–15% off by median, against 60–113% uncalibrated; it was never fitted. Median TTFT under load is 12–25% off even with serving overhead added, low on five of the six machines, so TTFT-bound capacity is optimistic ([details](design/public-calibration.md#serving-under-load)).
 
-**TTFT.** Prefill efficiency is calibrated where it beat the default on both held-out tests and kept TPOT accuracy: B200, MI300X and MI325X with vLLM, and B200 and MI300X with SGLang. On the three vLLM machines, median TTFT error at concurrency ≤ 16 is 12–19% held out by run and 22–33% held out by model, against 71–77% uncalibrated. On H100, H200 and MI355X the default prefill efficiency stays; MI355X TTFT is 35–53% off. Published vLLM TTFTs include 27–37 ms of per-request serving overhead, which Lamport's TTFT leaves out ([details](design/public-calibration.md#prefill-from-ttft)).
+**TTFT.** Prefill efficiency is calibrated where it beat the default on both held-out tests and kept TPOT accuracy: B200, MI300X and MI325X with vLLM, and B200 and MI300X with SGLang. On the three vLLM machines, median TTFT error at concurrency ≤ 16 is 12–20% held out by run and 18–26% held out by model, against 68–77% uncalibrated. On H100, H200 and MI355X the default prefill efficiency stays; MI355X TTFT is 35–53% off. Published vLLM TTFTs include 19–30 ms of per-request serving overhead, which Lamport's TTFT leaves out ([details](design/public-calibration.md#prefill-from-ttft)).
 
 These figures describe vLLM as published (the versions are in each file), not your deployment. On B200 and AMD, a model outside the corpus can be off by a third, because MXFP4 experts and 4-bit weights reach a lower share of bandwidth than FP8 layers. The cost model's own targets apply to a calibration on your hardware: ≤ 15% TPOT error, ≤ 20% TTFT error, and ≥ 95% correct ranking for pairs predicted more than 20% apart. No such calibration has been run by the project. Public calibrations cover TTFT only through the prefill efficiency on the machines listed above; they do not model serving overhead.
 
