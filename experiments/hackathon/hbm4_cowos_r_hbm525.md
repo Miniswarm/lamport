@@ -1,46 +1,55 @@
-# Challenge 8: the #276 CoWoS-R HBM4 design with HBM4 at the cost guide's USD 500 per 36 GB stack
+# Challenge 8: the #276 CoWoS-R HBM4 design with the HBM4 stacks run at 10.1 Gb/s per pin
 
-This entry is the design of #276 (lyjlcbhtq), unchanged: one 7 nm logic die of 471.719 mm2, four
-8-high 24 GiB HBM4 stacks, a fan-out organic RDL interposer. The design, its sizing and its package
-model are #276's work, and its notes are in `hbm4_cowos_r.md` in that pull request. This file changes
-two numbers in the silicon file and nothing else.
+This entry is the design of #276 (lyjlcbhtq): one 7 nm logic die with 23 BF16 arrays, four 8-high
+24 GiB HBM4 stacks, a fan-out organic RDL interposer. The design, its package model, and the
+interface-area figure and die method used here are #276's work, and its notes are in
+`hbm4_cowos_r.md` in that pull request. This file differs from #276's current file in one thing,
+the HBM4 operating point.
 
-## What changes and why
+## History
 
-Silicon Analysts prints two factory-gate estimates for the same HBM4 stack (36 GB, 12-high), on two
-pages that are both dated November 2026:
+This entry was first filed on the HBM4 price. Silicon Analysts prints two factory-gate estimates
+for the same HBM4 stack (36 GB, 12-high), on two pages that are both dated November 2026:
 
 | page | text | per GiB |
 |---|---|---|
 | [cost guide](https://siliconanalysts.com/guide/semiconductor-costs), FAQ | "approximately $500 per 36GB 12-high stack" | 13.8889 |
 | [HBM pricing](https://siliconanalysts.com/data/hbm-pricing) | "~$550 per 36GB stack (12-hi)", "$15.28/GB" | 15.2778 |
 
-#276 uses the 550. This entry was first filed at the midpoint of the two (USD 525 per stack,
-14.59/GiB, cost 1,826.41) with a question to the maintainers about which page to read. The
-maintainer chose the cost guide's USD 500 on #290: it sits inside the pricing page's stated
-factory-gate band, and the USD 550 row is the one marked as an estimate and outside it. The file now
-uses USD 500 per 36 GiB, which is USD 13.8889/GiB, rounded up to 13.89.
+The maintainer chose the cost guide's USD 500 on #290 (USD 13.89/GiB after rounding up), and #276
+has since adopted the same price. #276 also lowered the HBM4 rate from 11.7 to 10.3 Gb/s per pin
+and moved the interface area to Das Sharma et al.'s 10.0 mm2 per TB/s (20 mm2 bump map per 2 TB/s
+stack at the JEDEC 8 GT/s standard speed). This file takes both of those from #276.
 
 The cost guide's memory table also lists HBM4 at $500 against a 48 GB stack. That is a different
 capacity from the FAQ's 36 GB 12-high stack, and that row is not used.
 
-The HBM known-good-die scrap in `packaging.per_device` is proportional to the HBM4 cost, so it is
-recomputed with #276's own formula and rounding:
+## What differs from #276
+
+Only the per-pin rate: 10.1 Gb/s where #276 runs 10.3 Gb/s. Four 2048-bit stacks at 10.1 Gb/s
+read 4 x 2048 x 10.1e9 / 8 = 10.3424 TB/s. On a 0.1 Gb/s grid this is the lowest rate at which the
+23-array design still meets the 10 ms target; 10.0 Gb/s (10.24 TB/s) gives 10.011 ms and misses.
 
 | figure | #276 | this file |
 |---|---|---|
-| `memory.hbm.price`, USD/GiB | 15.28 | 13.89 |
-| HBM4, 96 GiB | 1,466.88 | 1,333.44 |
-| `packaging.per_device` | 237.55 | 221.87 = 0.115829 x 563.2 + 0.117466 x 1,333.44, rounded up |
-| `packaging.per_mm2` | 0.1474 | 0.1474 (does not depend on the HBM4 price) |
-| cost | 1,900.43 | 1,751.31 |
+| HBM4 rate per pin | 10.3 Gb/s | 10.1 Gb/s |
+| HBM4 read rate, four stacks | 10.5472 TB/s | 10.3424 TB/s |
+| interface area per stack at 10.0 mm2/(TB/s) | 26.368 mm2 | 25.856 mm2 |
+| logic die | 430.905 mm2 | 428.857 mm2 = 73.12 + 252.313 + 103.424 |
+| `packaging.per_device` | 220.58 | 220.52 = 0.113418 x 563.2 + 0.117466 x 1,333.44, rounded up |
+| `packaging.per_mm2` | 0.1436 | 0.1434 |
+| `power.static_w` | 59.25 | 58.97 |
+| TPOT | 9.814 ms, compute-bound | 9.924 ms, bound by the HBM read rate |
+| cost | 1,726.13 | 1,724.91 |
 
-Timing does not change: the sizer picks the same 23-array point at TPOT 9.81 ms.
+The package rates and the idle power are recomputed for the smaller die with #276's formulas and
+rounding (rebuilt in the test file). The trade is plain: this file gives up 0.11 ms of TPOT, and
+the margin to the 10 ms target falls from 1.9% to 0.8%, for USD 1.22 of die and package.
 
 ## Scorer output
 
 ```text
-cost 1,751 USD at TPOT 9.81 ms; 0 of 15 silicon figures assumed; 1 published as a range, taken at the midpoint
+cost 1,725 USD at TPOT 9.92 ms; 0 of 15 silicon figures assumed; 1 published as a range, taken at the midpoint
 ```
 
 The range in that line is the 7 nm wafer price, as in #276; the HBM4 price is a single published

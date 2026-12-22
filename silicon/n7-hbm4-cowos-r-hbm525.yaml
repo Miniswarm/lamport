@@ -1,16 +1,17 @@
 # Challenge 8. The #276 design (lyjlcbhtq: one 7 nm logic die, four 24 GiB
-# HBM4 stacks, fan-out organic RDL interposer, TSMC CoWoS-R class) with one
-# sourced price read differently. Everything except two numbers is #276's
-# file, unchanged; all design credit for it goes to #276 and to the entries
-# it builds on (#252, #266, #268).
-# The change: Silicon Analysts prints two factory-gate estimates for the same
-# HBM4 stack (36 GB, 12-high), USD 500 in its cost guide and USD 550 on its
-# HBM pricing page. #276 takes the 550. This file takes the cost guide's
-# USD 500 (USD 13.89/GiB), the reading the maintainer chose on #290, and
-# recomputes the price-linked HBM KGD scrap in packaging.per_device. packaging.per_mm2 and every other figure are as
-# in #276. Notes in experiments/hackathon/hbm4_cowos_r_hbm525.md.
+# HBM4 stacks, fan-out organic RDL interposer, TSMC CoWoS-R class). All
+# design credit goes to #276 and to the entries it builds on (#252, #266,
+# #268). This file differs from #276's in one thing only, the HBM4 operating
+# point: 10.1 Gb/s per pin (10.3424 TB/s over four stacks) where #276 runs
+# 10.3 Gb/s (10.5472 TB/s). The HBM4 price (USD 13.89/GiB, the cost guide's
+# USD 500 per 36 GB stack, chosen by the maintainer on #290) and the
+# interface area figure (10.0 mm2 per TB/s, Das Sharma et al.) are the same
+# as #276's. At 10.1 Gb/s the 23-array design is bound by the HBM read rate
+# and meets the target at TPOT 9.92 ms; the logic die, the package rates and
+# the idle power are recomputed for the smaller die with #276's formulas.
+# Notes in experiments/hackathon/hbm4_cowos_r_hbm525.md.
 schema: silicon-v1
-description: "One 7 nm BF16 die, four 8-high HBM4 stacks (96 GiB), ATLAS non-core residual, fan-out RDL interposer (CoWoS-R); HBM4 at Silicon Analysts' cost-guide print of USD 500 per 36 GB 12-high stack."
+description: "One 7 nm BF16 die, four 8-high HBM4 stacks (96 GiB), ATLAS non-core residual, fan-out RDL interposer (CoWoS-R); HBM4 at 10.1 Gb/s per pin and at Silicon Analysts' cost-guide print of USD 500 per 36 GB 12-high stack."
 currency: USD
 wafer:
   price:
@@ -76,15 +77,18 @@ area:
         Credit to Miniswarm in #178 for the MXU normalization.
   memory_interface:
     hbm:
-      mm2: 12.21
+      mm2: 10.0
       per: 1TB/s
       source:
-        confidence: estimate
+        confidence: paper
         ref: >-
-          Das Sharma et al., p. 6. HBM4 footprint at 6.4 GT/s gives
-          1000 / 81.9 GB/s/mm2. Retain that areal bandwidth density at
-          11.7 Gb/s (36.57 mm2 per stack interface, above the 8 x 2.5 mm
-          bump footprint). Same conservative figure as #266 and #268.
+          Das Sharma et al. (Intel/AMD), IEEE Hot Interconnects, p. 6.
+          HBM4 bump map is 8 x 2.5 mm = 20 mm2 per 2048-bit stack, giving
+          20 mm2 / 2 TB/s = 10.0 mm2 per TB/s at the JEDEC JESD270-4A 8 GT/s
+          standard speed (same 10 mm2/(TB/s) figure merged in
+          silicon/n3-sourced.yaml, and the figure #276 uses). Retained at
+          10.1 Gb/s (2.5856 TB/s per stack), charging 25.856 mm2 per stack
+          interface (29% above the 20 mm2 bump footprint).
           https://arxiv.org/pdf/2510.06513#page=6
 memory:
   hbm:
@@ -111,7 +115,7 @@ memory:
         The maintainer chose the cost guide's USD 500 on pull request #290.
 packaging:
   per_device:
-    price: 221.87
+    price: 220.52
     source:
       confidence: estimate
       ref: >-
@@ -133,31 +137,31 @@ packaging:
         Four 12.8 x 11 mm HBM4 footprints = 563.2 mm2 (Mirae Asset Securities,
         15 June 2026, Fig. 2,
         https://securities.miraeasset.com/bbs/download/2145269.pdf?attachmentId=2145269#page=2).
-        For the 471.719 mm2 logic die (1,034.919 mm2 top area, 1,241.902 mm2
-        RDL interposer, Y1 = 0.5517, Y2*Y3 = 0.98^5 * 0.99 = 0.8949), charge
-        563.2 mm2 at USD 0.115829/mm2 plus KGD scrap on USD 1,333.44 of HBM4
-        (96 GiB at USD 13.89/GiB): 65.2349 + 0.117466 x 1,333.44 = 221.8691,
+        For the 428.857 mm2 logic die (992.057 mm2 top area, 1,190.469 mm2
+        RDL interposer, Y1 = 0.5636, Y2*Y3 = 0.98^5 * 0.99 = 0.8949), charge
+        563.2 mm2 at USD 0.113418/mm2 plus KGD scrap on USD 1,333.44 of HBM4
+        (96 GiB at USD 13.89/GiB): 63.8768 + 0.117466 x 1,333.44 = 220.5110,
         rounded up. Rebuilt in test_silicon_n7_hbm4_cowos_r_hbm525.py.
   per_mm2:
-    price: 0.1474
+    price: 0.1434
     source:
       confidence: estimate
       ref: >-
         Same Chiplet Actuary / AccelStack [FO] fan-out organic RDL interposer
-        model (chip-last, wafer_yield 0.97). For the 471.719 mm2 N7 logic die,
-        RDL interposer + organic substrate + C4/uBumps total USD 119.87
-        (USD 0.115829/mm2 of top area), plus bonding scrap on USD 126.47 of
-        logic at 0.98^5 * 0.99 = 0.8949 (USD 14.86 / 471.719 = 0.031493/mm2),
+        model (chip-last, wafer_yield 0.97). For the 428.857 mm2 N7 logic die,
+        RDL interposer + organic substrate + C4/uBumps total USD 112.52
+        (USD 0.113418/mm2 of top area), plus bonding scrap on USD 109.45 of
+        logic at 0.98^5 * 0.99 = 0.8949 (USD 12.86 / 428.857 = 0.029979/mm2),
         rounded up. Rebuilt in test_silicon_n7_hbm4_cowos_r_hbm525.py.
         https://github.com/baichen318/accel-stack/blob/77f0b31c3ad843460f0c2ec1019294529057ba33/cost_model/package.py#L149-L237
 power:
   static_w:
-    value: 64.87
+    value: 58.97
     source:
       confidence: estimate
       ref: >-
         Jouppi et al., Table 1. TPUv4i idle power per die area,
-        55 W / 400 mm2 x 471.719 mm2 rounded up. A lower-bound proxy.
+        55 W / 400 mm2 x 428.857 mm2 rounded up. A lower-bound proxy.
         https://markgottscho.com/cv/papers/2021_NJouppi_ISCA.pdf#page=2
   pj_per_flop:
     format: bf16

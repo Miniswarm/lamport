@@ -20,7 +20,7 @@ MODEL_CFG = ROOT / "models" / "llama-3.1-70b" / "config.json"
 ARRAY_TFLOPS = 34.4064e12
 GRID_PEAKS = (22 * ARRAY_TFLOPS, 23 * ARRAY_TFLOPS, 24 * ARRAY_TFLOPS)
 CAP_BYTES = 96 * 2**30
-BW_BYTES_S = 4 * 2048 * 11.7e9 / 8  # 11,980.8 decimal GB/s
+BW_BYTES_S = 4 * 2048 * 10.1e9 / 8  # 10,342.4 decimal GB/s (10.1 Gb/s per pin)
 HBM_FOOTPRINT_MM2 = 4 * 12.8 * 11.0  # 563.2 mm2 (Mirae Asset Samsung HBM4)
 
 
@@ -89,8 +89,8 @@ def test_cowos_r_package_bill_and_rounding() -> None:
     raw = yaml.safe_load(SILICON_PATH.read_text(encoding="utf-8"))
     peak = 23 * ARRAY_TFLOPS
 
-    a_logic = 73.12 + (peak / 1e15) * 318.84 + (BW_BYTES_S / 1e12) * 12.21
-    assert math.isclose(a_logic, 471.718709248, rel_tol=1e-9)
+    a_logic = 73.12 + (peak / 1e15) * 318.84 + (BW_BYTES_S / 1e12) * 10.0
+    assert math.isclose(a_logic, 428.857141248, rel_tol=1e-9)
 
     d_eff_w = 300.0 - 2 * 3.0
     dpw_l = math.pi * (d_eff_w / 2) ** 2 / a_logic - math.pi * d_eff_w / math.sqrt(2 * a_logic)
@@ -130,7 +130,7 @@ def test_cowos_r_package_bill_and_rounding() -> None:
     total_file = c_logic + c_hbm + per_device + per_mm2 * a_logic
     assert total_file >= total_exact
     assert total_file - total_exact < 0.10
-    assert math.isclose(total_file, 1751.31, abs_tol=0.05)
+    assert math.isclose(total_file, 1724.91, abs_tol=0.05)
 
 
 def test_sizing_artifact_and_resident_all_hbm_replay() -> None:
@@ -142,7 +142,7 @@ def test_sizing_artifact_and_resident_all_hbm_replay() -> None:
     assert best is not None
     assert best.get("excluded") is None
     assert best["tpot_s"] <= 0.010
-    assert math.isclose(best["cost"], 1751.31, abs_tol=0.10)
+    assert math.isclose(best["cost"], 1724.91, abs_tol=0.10)
 
     # Replay every grid point strictly on HBM (zero host/NVMe spill, no uncharged FP8 peak).
     for peak in GRID_PEAKS:
