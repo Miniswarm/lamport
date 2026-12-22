@@ -96,7 +96,7 @@ def test_cowos_r_package_bill_and_rounding() -> None:
     dpw_l = math.pi * (d_eff_w / 2) ** 2 / a_logic - math.pi * d_eff_w / math.sqrt(2 * a_logic)
     y_l = (1.0 + (a_logic / 100.0) * 0.09 / 10.0) ** (-10.0)
     c_logic = 9500.0 / (dpw_l * y_l)
-    c_hbm = 96.0 * 14.59
+    c_hbm = 96.0 * 13.89
 
     # Chiplet Actuary class FO + AccelStack [FO] wafer_yield = 0.97
     a_top = a_logic + HBM_FOOTPRINT_MM2
@@ -130,7 +130,7 @@ def test_cowos_r_package_bill_and_rounding() -> None:
     total_file = c_logic + c_hbm + per_device + per_mm2 * a_logic
     assert total_file >= total_exact
     assert total_file - total_exact < 0.10
-    assert math.isclose(total_file, 1826.41, abs_tol=0.05)
+    assert math.isclose(total_file, 1751.31, abs_tol=0.05)
 
 
 def test_sizing_artifact_and_resident_all_hbm_replay() -> None:
@@ -142,7 +142,7 @@ def test_sizing_artifact_and_resident_all_hbm_replay() -> None:
     assert best is not None
     assert best.get("excluded") is None
     assert best["tpot_s"] <= 0.010
-    assert math.isclose(best["cost"], 1826.41, abs_tol=0.10)
+    assert math.isclose(best["cost"], 1751.31, abs_tol=0.10)
 
     # Replay every grid point strictly on HBM (zero host/NVMe spill, no uncharged FP8 peak).
     for peak in GRID_PEAKS:
